@@ -249,7 +249,7 @@ class VoiceActivationPipeline:
         recorded: list[np.ndarray] = []
         speech_started = False
         silence_frames = 0
-        max_silence_frames = 14  # ~1.12s silence after speech ends
+        max_silence_frames = 8  # ~0.64s silence after speech ends (tight VAD)
         max_wait_frames = 60  # ~4.8s before giving up if no speech detected
         max_total_frames = 185  # ~14.8s max command length
         total_frames = 0

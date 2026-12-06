@@ -83,15 +83,15 @@ class JarvisOrchestrator:
             await self.stream_tts.cancel()
         await self.emit_status()
 
-    async def set_cloud_provider(self, provider: Literal["openai", "gemini"]) -> None:
-        self.router.set_preferred_cloud(provider)
-        await self.emit_status()
-
     async def clear_history(self) -> None:
         self.history.clear()
         await self.emit_status()
 
     async def stop_speaking(self) -> None:
+        """Interrupt both audible output and any still-streaming response reveal."""
+        active = self._active_turn_task
+        if active and active is not asyncio.current_task() and not active.done():
+            active.cancel()
         await self.stream_tts.cancel()
         self.voice_pipeline.set_tts_active(False)
         if self.state == "speaking":
@@ -144,6 +144,7 @@ class JarvisOrchestrator:
         if output_mode is not None:
             self.output_mode = output_mode
 
+        # A typed follow-up is an interruption just like Escape or a new wake word.
         await self.stop_speaking()
 
         async with self._turn_lock:
@@ -165,8 +166,8 @@ class JarvisOrchestrator:
 
         self.history.append({"role": "user", "content": user_text})
         # Keep conversation window bounded
-        if len(self.history) > 24:
-            self.history = self.history[-24:]
+        if len(self.history) > 6:
+            self.history = self.history[-6:]
 
         system_prompt = build_system_prompt(
             honorific=self.settings.jarvis_honorific,
@@ -175,6 +176,12 @@ class JarvisOrchestrator:
         )
 
         if auditory:
+            async def reveal_sentence(sentence: str) -> None:
+                await self.broadcast(
+                    {"type": "response_delta", "id": response_id, "delta": sentence + " "}
+                )
+
+            self.stream_tts.on_sentence_start = reveal_sentence
             self.stream_tts.start()
 
         final_text_parts: list[str] = []
@@ -185,11 +192,12 @@ class JarvisOrchestrator:
                 messages = [{"role": "system", "content": system_prompt}, *self.history]
 
                 async def on_delta(delta: str) -> None:
-                    await self.broadcast(
-                        {"type": "response_delta", "id": response_id, "delta": delta}
-                    )
                     if auditory:
                         await self.stream_tts.feed_delta(delta)
+                    else:
+                        await self.broadcast(
+                            {"type": "response_delta", "id": response_id, "delta": delta}
+                        )
 
                 llm_resp = await self.router.generate(
                     messages=messages,
@@ -203,6 +211,7 @@ class JarvisOrchestrator:
                     if llm_resp.text:
                         final_text_parts.append(llm_resp.text)
                         self.history.append({"role": "assistant", "content": llm_resp.text})
+                        self.history = self.history[-6:]
                     break
 
                 # Record assistant tool-call message
@@ -222,6 +231,7 @@ class JarvisOrchestrator:
                     ],
                 }
                 self.history.append(assistant_msg)
+                self.history = self.history[-6:]
 
                 # Execute each requested tool with safety confirmation gate
                 for tc in llm_resp.tool_calls:
@@ -267,19 +277,22 @@ class JarvisOrchestrator:
                             "content": tool_output,
                         }
                     )
+                    self.history = self.history[-6:]
 
             if auditory:
                 await self.stream_tts.finish()
 
             full_response = "".join(final_text_parts).strip()
-            await self.broadcast(
-                {
-                    "type": "response_done",
-                    "id": response_id,
-                    "text": full_response,
-                    "provider": self.router.last_status.to_dict(),
-                }
-            )
+            done_payload: dict[str, Any] = {
+                "type": "response_done",
+                "id": response_id,
+                "provider": self.router.last_status.to_dict(),
+            }
+            # In auditory mode the HUD has already received exactly the spoken sentences.
+            # Do not replace it with unsaid text while audio is still playing.
+            if not auditory:
+                done_payload["text"] = full_response
+            await self.broadcast(done_payload)
         except Exception as exc:
             logger.exception("Turn execution error")
             if auditory:

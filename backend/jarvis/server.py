@@ -98,10 +98,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     mode = msg.get("output_mode")
                     if mode in ("text", "auditory"):
                         await orchestrator.set_output_mode(mode)
-                elif msg_type == "set_cloud_provider":
-                    prov = msg.get("provider")
-                    if prov in ("openai", "gemini"):
-                        await orchestrator.set_cloud_provider(prov)
                 elif msg_type == "confirmation_response":
                     req_id = str(msg.get("request_id", ""))
                     approved = bool(msg.get("approved", False))

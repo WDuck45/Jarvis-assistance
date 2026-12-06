@@ -19,7 +19,7 @@ class ToolCall:
 class ProviderStatus:
     """Current active provider telemetry displayed on the HUD status dot."""
 
-    provider: Literal["openai", "gemini", "ollama"]
+    provider: str
     tier: Literal["cloud", "local"]
     model: str
     fallback_reason: str | None = None

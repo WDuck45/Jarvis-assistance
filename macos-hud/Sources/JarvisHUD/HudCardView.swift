@@ -149,35 +149,26 @@ struct HudCardView: View {
     }
 
     private var statusBadge: some View {
-        Button {
-            let next = client.providerStatus.provider == "openai" ? "gemini" : "openai"
-            client.setCloudProvider(next)
-        } label: {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(
-                        !client.isConnected
-                            ? Color.red
-                            : (client.providerStatus.isCloud
-                                ? Color(red: 0.24, green: 0.88, blue: 0.98)
-                                : Color(red: 0.98, green: 0.72, blue: 0.20))
-                    )
-                    .frame(width: 6.5, height: 6.5)
+        HStack(spacing: 5) {
+            Circle()
+                .fill(
+                    !client.isConnected
+                        ? Color.red
+                        : (client.providerStatus.isCloud
+                            ? Color(red: 0.24, green: 0.88, blue: 0.98)
+                            : Color(red: 0.98, green: 0.72, blue: 0.20))
+                )
+                .frame(width: 6.5, height: 6.5)
 
-                Text(client.isConnected ? client.providerStatus.displayLabel : "Offline")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.85))
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Color.white.opacity(0.08))
-            .clipShape(Capsule())
+            Text(client.isConnected ? client.providerStatus.displayLabel : "Offline")
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(Color.white.opacity(0.85))
         }
-        .buttonStyle(.plain)
-        .help(
-            client.providerStatus.fallbackReason
-                ?? "Click to toggle preferred Cloud LLM (OpenAI / Gemini)"
-        )
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Color.white.opacity(0.08))
+        .clipShape(Capsule())
+        .help(client.providerStatus.fallbackReason ?? "Automatic cloud failover: Groq → Gemini → OpenRouter → Ollama")
     }
 
     private var stateSubtitle: String {

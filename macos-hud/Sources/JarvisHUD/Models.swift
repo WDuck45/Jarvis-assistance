@@ -47,8 +47,9 @@ struct ProviderStatus: Codable, Equatable {
     var displayLabel: String {
         let name: String
         switch provider {
-        case "openai": name = "OpenAI"
+        case "groq": name = "Groq"
         case "gemini": name = "Gemini"
+        case "openrouter": name = "OpenRouter"
         case "ollama": name = "Ollama"
         default: name = provider.capitalized
         }

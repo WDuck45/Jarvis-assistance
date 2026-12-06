@@ -1,12 +1,4 @@
-"""Hybrid Cloud-to-Local LLM Router with automatic failover.
-
-Routing priority:
-1. Preferred Cloud provider (OpenAI `gpt-4o-mini` / `gpt-4.1-mini` by default,
-   or Google Gemini `gemini-2.5-flash` when toggled).
-2. Optional secondary cloud provider if configured and online.
-3. Local Ollama (`llama3.1:8b` / `qwen2.5:7b`) whenever API keys are missing,
-   rate limits / quotas (HTTP 429 / insufficient_quota) are hit, or offline.
-"""
+"""Fast free-cloud router: Groq -> Gemini -> OpenRouter -> local Ollama."""
 
 from __future__ import annotations
 
@@ -17,7 +9,7 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
-from typing import Any, Awaitable, Callable, Literal
+from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
 import uuid
 
@@ -51,7 +43,7 @@ def _is_quota_or_rate_limit_error(exc: Exception) -> bool:
 
 def _is_connection_or_offline_error(exc: Exception) -> bool:
     """Return True if the error indicates network unavailability."""
-    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, socket.gaierror, OSError)):
+    if isinstance(exc, (httpx.ConnectError, httpx.TimeoutException, socket.gaierror, OSError)):
         return True
     msg = str(exc).lower()
     markers = (
@@ -79,23 +71,19 @@ async def check_internet_connectivity(timeout: float = 1.2) -> bool:
 
 
 class HybridLLMRouter:
-    """Routes chat completions across OpenAI, Gemini, and Ollama with tool calling."""
+    """Routes OpenAI-compatible cloud chat APIs before the offline-only fallback."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.preferred_cloud: Literal["openai", "gemini"] = settings.llm_primary_cloud
         self.last_status = self._initial_status()
 
     def _initial_status(self) -> ProviderStatus:
-        if self.preferred_cloud == "openai" and self.settings.openai_api_key.strip():
-            return ProviderStatus("openai", "cloud", self.settings.openai_model)
-        if self.preferred_cloud == "gemini" and self.settings.gemini_api_key.strip():
+        if self.settings.groq_api_key.strip():
+            return ProviderStatus("groq", "cloud", self.settings.groq_model)
+        if self.settings.gemini_api_key.strip():
             return ProviderStatus("gemini", "cloud", self.settings.gemini_model)
-        if self.settings.allow_secondary_cloud_failover:
-            if self.settings.openai_api_key.strip():
-                return ProviderStatus("openai", "cloud", self.settings.openai_model)
-            if self.settings.gemini_api_key.strip():
-                return ProviderStatus("gemini", "cloud", self.settings.gemini_model)
+        if self.settings.openrouter_api_key.strip():
+            return ProviderStatus("openrouter", "cloud", self.settings.openrouter_model)
         return ProviderStatus(
             "ollama",
             "local",
@@ -103,21 +91,15 @@ class HybridLLMRouter:
             fallback_reason="No cloud API key configured",
         )
 
-    def set_preferred_cloud(self, provider: Literal["openai", "gemini"]) -> ProviderStatus:
-        """Toggle preferred cloud provider between OpenAI and Gemini."""
-        self.preferred_cloud = provider
-        self.last_status = self._initial_status()
-        return self.last_status
-
-    def _provider_chain(self) -> list[Literal["openai", "gemini", "ollama"]]:
-        chain: list[Literal["openai", "gemini", "ollama"]] = [self.preferred_cloud]
-        if self.settings.allow_secondary_cloud_failover:
-            other: Literal["openai", "gemini"] = (
-                "gemini" if self.preferred_cloud == "openai" else "openai"
-            )
-            chain.append(other)
-        chain.append("ollama")
-        return chain
+    def _provider_chain(self) -> list[str]:
+        # Preserve existing installations that have not migrated their .env yet.
+        # New configuration always uses the fixed free-cloud sequence below.
+        if (
+            self.settings.openai_api_key.strip()
+            and not any((self.settings.groq_api_key.strip(), self.settings.openrouter_api_key.strip()))
+        ):
+            return ["openai", "gemini", "ollama"]
+        return ["groq", "gemini", "openrouter", "ollama"]
 
     async def generate(
         self,
@@ -130,12 +112,8 @@ class HybridLLMRouter:
         online: bool | None = None
 
         for provider in self._provider_chain():
-            if provider in ("openai", "gemini"):
-                api_key = (
-                    self.settings.openai_api_key.strip()
-                    if provider == "openai"
-                    else self.settings.gemini_api_key.strip()
-                )
+            if provider != "ollama":
+                api_key = getattr(self.settings, f"{provider}_api_key").strip()
                 if not api_key:
                     fallback_reason = fallback_reason or f"{provider} API key missing"
                     continue
@@ -149,8 +127,10 @@ class HybridLLMRouter:
                 try:
                     if provider == "openai":
                         resp = await self._call_openai(messages, tools, on_text_delta)
-                    else:
+                    elif provider == "gemini" and self.settings.openai_api_key.strip() and not self.settings.groq_api_key.strip():
                         resp = await self._call_gemini(messages, tools, on_text_delta)
+                    else:
+                        resp = await self._call_cloud(provider, messages, tools, on_text_delta)
                     if fallback_reason:
                         resp.status.fallback_reason = fallback_reason
                     self.last_status = resp.status
@@ -180,17 +160,23 @@ class HybridLLMRouter:
 
         raise RuntimeError("No LLM providers succeeded.")
 
-    async def _call_openai(
-        self,
-        messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]] | None,
+    async def _call_cloud(
+        self, provider: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
         on_text_delta: StreamCallback | None,
     ) -> LLMResponse:
+        """Call Groq, Gemini, or OpenRouter through the OpenAI SDK contract."""
         from openai import AsyncOpenAI
 
-        client = AsyncOpenAI(api_key=self.settings.openai_api_key.strip())
+        specs = {
+            "groq": ("https://api.groq.com/openai/v1", self.settings.groq_api_key.strip(),
+                     self.settings.groq_tool_model if tools else self.settings.groq_model),
+            "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/", self.settings.gemini_api_key.strip(), self.settings.gemini_model),
+            "openrouter": ("https://openrouter.ai/api/v1", self.settings.openrouter_api_key.strip(), self.settings.openrouter_model),
+        }
+        base_url, api_key, model = specs[provider]
+        client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=4.0, max_retries=0)
         kwargs: dict[str, Any] = {
-            "model": self.settings.openai_model,
+            "model": model,
             "messages": messages,
             "stream": True,
             "temperature": 0.4,
@@ -241,122 +227,35 @@ class HybridLLMRouter:
         return LLMResponse(
             text="".join(text_parts).strip(),
             tool_calls=tool_calls,
-            status=ProviderStatus("openai", "cloud", self.settings.openai_model),
+            status=ProviderStatus(provider, "cloud", model),
         )
 
-    async def _call_gemini(
-        self,
-        messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]] | None,
+    async def _call_openai(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
         on_text_delta: StreamCallback | None,
     ) -> LLMResponse:
-        from google import genai
-        from google.genai import types
+        """Deprecated OpenAI compatibility path for pre-router .env files."""
+        from openai import AsyncOpenAI
 
-        client = genai.Client(api_key=self.settings.gemini_api_key.strip())
-
-        system_instruction: str | None = None
-        contents: list[types.Content] = []
-        tool_name_by_id: dict[str, str] = {}
-
-        for msg in messages:
-            role = msg.get("role", "user")
-            if role == "system":
-                system_instruction = msg.get("content", "")
-            elif role == "user":
-                contents.append(
-                    types.Content(
-                        role="user",
-                        parts=[types.Part.from_text(text=msg.get("content") or "")],
-                    )
-                )
-            elif role == "assistant":
-                parts: list[types.Part] = []
-                if msg.get("content"):
-                    parts.append(types.Part.from_text(text=msg["content"]))
-                for tc in msg.get("tool_calls") or []:
-                    fn = tc.get("function", {})
-                    name = fn.get("name", "")
-                    if tc.get("id"):
-                        tool_name_by_id[tc["id"]] = name
-                    raw_args = fn.get("arguments", "{}")
-                    args_dict = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                    parts.append(types.Part.from_function_call(name=name, args=args_dict or {}))
-                if parts:
-                    contents.append(types.Content(role="model", parts=parts))
-            elif role == "tool":
-                tc_id = msg.get("tool_call_id", "")
-                fn_name = msg.get("name") or tool_name_by_id.get(tc_id, "tool")
-                try:
-                    payload = json.loads(msg.get("content") or "{}")
-                    if not isinstance(payload, dict):
-                        payload = {"result": payload}
-                except json.JSONDecodeError:
-                    payload = {"result": msg.get("content", "")}
-                contents.append(
-                    types.Content(
-                        role="user",
-                        parts=[types.Part.from_function_response(name=fn_name, response=payload)],
-                    )
-                )
-
-        gemini_tools: list[types.Tool] | None = None
+        client = AsyncOpenAI(api_key=self.settings.openai_api_key.strip(), timeout=4.0, max_retries=0)
+        kwargs: dict[str, Any] = {"model": self.settings.openai_model, "messages": messages, "stream": True, "temperature": 0.4}
         if tools:
-            decls = []
-            for t in tools:
-                fn = t.get("function", {})
-                decls.append(
-                    types.FunctionDeclaration(
-                        name=fn["name"],
-                        description=fn.get("description", ""),
-                        parameters_json_schema=fn.get("parameters", {"type": "object", "properties": {}}),
-                    )
-                )
-            gemini_tools = [types.Tool(function_declarations=decls)]
+            kwargs.update(tools=tools, tool_choice="auto")
+        stream = await client.chat.completions.create(**kwargs)
+        parts: list[str] = []
+        async for chunk in stream:
+            if chunk.choices and chunk.choices[0].delta.content:
+                delta = chunk.choices[0].delta.content
+                parts.append(delta)
+                if on_text_delta:
+                    await on_text_delta(delta)
+        return LLMResponse("".join(parts).strip(), [], ProviderStatus("openai", "cloud", self.settings.openai_model))
 
-        config = types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            tools=gemini_tools,
-            temperature=0.4,
-        )
-
-        def _sync_generate() -> Any:
-            return client.models.generate_content(
-                model=self.settings.gemini_model,
-                contents=contents,
-                config=config,
-            )
-
-        response = await asyncio.to_thread(_sync_generate)
-
-        text_parts: list[str] = []
-        tool_calls: list[ToolCall] = []
-
-        if response.candidates:
-            candidate = response.candidates[0]
-            if candidate.content and candidate.content.parts:
-                for part in candidate.content.parts:
-                    if getattr(part, "text", None):
-                        text_parts.append(part.text)
-                    fc = getattr(part, "function_call", None)
-                    if fc:
-                        tool_calls.append(
-                            ToolCall(
-                                id=f"gemini_{uuid.uuid4().hex[:8]}",
-                                name=fc.name,
-                                arguments=dict(fc.args or {}),
-                            )
-                        )
-
-        full_text = "".join(text_parts).strip()
-        if full_text and on_text_delta:
-            await on_text_delta(full_text)
-
-        return LLMResponse(
-            text=full_text,
-            tool_calls=tool_calls,
-            status=ProviderStatus("gemini", "cloud", self.settings.gemini_model),
-        )
+    async def _call_gemini(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
+        on_text_delta: StreamCallback | None,
+    ) -> LLMResponse:
+        return await self._call_cloud("gemini", messages, tools, on_text_delta)
 
     async def _ensure_ollama_running(self, client: httpx.AsyncClient) -> None:
         """Automatically launch Ollama.app or `ollama serve` if local Ollama is down."""

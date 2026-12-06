@@ -435,16 +435,20 @@ class SentenceStreamTTS:
         self,
         engine: TTSEngine,
         on_speaking_state: Callable[[bool], Awaitable[None]] | None = None,
+        on_sentence_start: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self.engine = engine
         self.on_speaking_state = on_speaking_state
-        self._queue: asyncio.Queue[Future | None] = asyncio.Queue()
+        self.on_sentence_start = on_sentence_start
+        self._queue: asyncio.Queue[tuple[str, Future] | None] = asyncio.Queue()
         self._buffer = ""
         self._worker_task: asyncio.Task[None] | None = None
         self._speaking = False
+        self._cancelled = False
 
     def start(self) -> None:
         self.engine.reset_stop()
+        self._cancelled = False
         self._buffer = ""
         while not self._queue.empty():
             try:
@@ -456,7 +460,7 @@ class SentenceStreamTTS:
     def _enqueue_sentence(self, sentence: str) -> None:
         loop = asyncio.get_running_loop()
         synth_future = loop.run_in_executor(None, self.engine.synthesize_sentence_sync, sentence)
-        self._queue.put_nowait(synth_future)
+        self._queue.put_nowait((sentence, synth_future))
 
     async def feed_delta(self, delta: str) -> None:
         if not delta:
@@ -477,13 +481,14 @@ class SentenceStreamTTS:
             self._worker_task = None
 
     async def cancel(self) -> None:
+        self._cancelled = True
         self.engine.stop()
         self._buffer = ""
         while not self._queue.empty():
             try:
-                fut = self._queue.get_nowait()
-                if fut is not None and not fut.done():
-                    fut.cancel()
+                item = self._queue.get_nowait()
+                if item is not None and not item[1].done():
+                    item[1].cancel()
             except asyncio.QueueEmpty:
                 break
         await self._queue.put(None)
@@ -499,19 +504,25 @@ class SentenceStreamTTS:
 
     async def _playback_loop(self) -> None:
         while True:
-            synth_future = await self._queue.get()
-            if synth_future is None:
+            item = await self._queue.get()
+            if item is None:
                 break
+            sentence, synth_future = item
             try:
                 payload = await synth_future
             except asyncio.CancelledError:
                 break
             if payload is None:
                 continue
+            if self._cancelled or self.engine._stop_requested:
+                break
             if not self._speaking:
                 self._speaking = True
                 if self.on_speaking_state:
                     await self.on_speaking_state(True)
+            # Reveal only when sound actually begins; this keeps the HUD and voice aligned.
+            if self.on_sentence_start:
+                await self.on_sentence_start(sentence)
             await asyncio.to_thread(self.engine.play_synthesized_sync, payload)
         if self._speaking:
             self._speaking = False

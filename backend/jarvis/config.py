@@ -25,18 +25,24 @@ class Settings(BaseSettings):
     jarvis_honorific: str = Field(default="Sir")
     jarvis_user_name: str = Field(default="")
 
-    # Cloud LLM
+    # Cloud LLM.  All three expose the OpenAI chat-completions shape.
+    groq_api_key: str = Field(default="")
+    groq_model: str = Field(default="llama-3.1-8b-instant")
+    groq_tool_model: str = Field(default="llama-3.3-70b-versatile")
+    gemini_api_key: str = Field(default="")
+    gemini_model: str = Field(default="gemini-2.5-flash")
+    openrouter_api_key: str = Field(default="")
+    openrouter_model: str = Field(default="meta-llama/llama-3.3-70b-instruct:free")
+    # Deprecated compatibility only; new deployments should use the three keys above.
     llm_primary_cloud: Literal["openai", "gemini"] = Field(default="openai")
     openai_api_key: str = Field(default="")
     openai_model: str = Field(default="gpt-4o-mini")
-    gemini_api_key: str = Field(default="")
-    gemini_model: str = Field(default="gemini-2.5-flash")
     allow_secondary_cloud_failover: bool = Field(default=True)
 
     # Local Ollama
     ollama_base_url: str = Field(default="http://127.0.0.1:11434")
-    ollama_model: str = Field(default="llama3.1:8b")
-    ollama_fallback_model: str = Field(default="qwen2.5:7b")
+    ollama_model: str = Field(default="qwen2.5:1.5b")
+    ollama_fallback_model: str = Field(default="llama3.2:3b")
 
     # Audio / Wake Word / STT / TTS
     voice_activation_enabled: bool = Field(default=True)
@@ -45,7 +51,7 @@ class Settings(BaseSettings):
     wake_word_threshold: float = Field(default=0.5)
     porcupine_access_key: str = Field(default="")
 
-    whisper_model: str = Field(default="base.en")
+    whisper_model: str = Field(default="tiny.en")
     whisper_device: str = Field(default="cpu")
     whisper_compute_type: str = Field(default="int8")
 
