@@ -1,0 +1,16 @@
+# Secrets
+.env
+
+# Python virtual environment & caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Swift build artifacts
+macos-hud/.build/
+.DS_Store
+
+# Downloaded local AI models (re-downloaded via setup.sh)
+models/
