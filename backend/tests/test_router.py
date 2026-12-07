@@ -9,10 +9,17 @@ import pytest
 from jarvis.config import Settings
 from jarvis.llm.router import (
     HybridLLMRouter,
+    _cloud_failure_detail,
     _is_connection_or_offline_error,
     _is_quota_or_rate_limit_error,
 )
 from jarvis.llm.types import LLMResponse, ProviderStatus
+
+
+def test_groq_defaults_use_gpt_oss_models() -> None:
+    settings = Settings(_env_file=None)
+    assert settings.groq_model == "openai/gpt-oss-20b"
+    assert settings.groq_tool_model == "openai/gpt-oss-120b"
 
 
 def test_error_classifiers() -> None:
@@ -22,6 +29,15 @@ def test_error_classifiers() -> None:
     assert _is_quota_or_rate_limit_error(Fake429("rate limit"))
     assert _is_quota_or_rate_limit_error(RuntimeError("insufficient_quota exceeded"))
     assert _is_connection_or_offline_error(OSError("Network is unreachable"))
+
+
+def test_cloud_failure_detail_keeps_http_status_and_message() -> None:
+    class FakeBadRequest(Exception):
+        status_code = 400
+
+    assert _cloud_failure_detail(FakeBadRequest("model is not available")) == (
+        "HTTP 400: model is not available"
+    )
 
 
 @pytest.mark.asyncio
@@ -48,6 +64,8 @@ async def test_router_fails_over_on_429_to_ollama() -> None:
     settings = Settings(
         llm_primary_cloud="openai",
         openai_api_key="sk-test",
+        groq_api_key="",
+        openrouter_api_key="",
         gemini_api_key="",
         ollama_model="llama3.1:8b",
     )
@@ -59,7 +77,7 @@ async def test_router_fails_over_on_429_to_ollama() -> None:
     fake_ollama = LLMResponse(
         text="Running locally, Sir.",
         tool_calls=[],
-        status=ProviderStatus("ollama", "local", "llama3.1:8b", fallback_reason="openai quota/rate limit (429)"),
+        status=ProviderStatus("ollama", "local", "llama3.1:8b", fallback_reason="openai quota/rate limit (HTTP 429: 429 insufficient_quota)"),
     )
     with (
         patch("jarvis.llm.router.check_internet_connectivity", new=AsyncMock(return_value=True)),
@@ -69,7 +87,9 @@ async def test_router_fails_over_on_429_to_ollama() -> None:
         resp = await router.generate([{"role": "user", "content": "Status?"}])
 
     assert resp.status.provider == "ollama"
-    assert mock_ollama.await_args.kwargs["fallback_reason"] == "openai quota/rate limit (429)"
+    assert mock_ollama.await_args.kwargs["fallback_reason"] == (
+        "openai quota/rate limit (HTTP 429: 429 insufficient_quota)"
+    )
 
 
 @pytest.mark.asyncio
@@ -77,6 +97,8 @@ async def test_router_skips_cloud_when_offline() -> None:
     settings = Settings(
         llm_primary_cloud="openai",
         openai_api_key="sk-test",
+        groq_api_key="",
+        openrouter_api_key="",
         gemini_api_key="gem-test",
     )
     router = HybridLLMRouter(settings)

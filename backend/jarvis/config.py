@@ -27,8 +27,8 @@ class Settings(BaseSettings):
 
     # Cloud LLM.  All three expose the OpenAI chat-completions shape.
     groq_api_key: str = Field(default="")
-    groq_model: str = Field(default="llama-3.1-8b-instant")
-    groq_tool_model: str = Field(default="llama-3.3-70b-versatile")
+    groq_model: str = Field(default="openai/gpt-oss-20b")
+    groq_tool_model: str = Field(default="openai/gpt-oss-120b")
     gemini_api_key: str = Field(default="")
     gemini_model: str = Field(default="gemini-2.5-flash")
     openrouter_api_key: str = Field(default="")
@@ -67,6 +67,10 @@ class Settings(BaseSettings):
     tts_piper_model_path: str = Field(default=str(PROJECT_ROOT / "models" / "piper" / "en_GB-alan-medium.onnx"))
     tts_macos_voice: str = Field(default="Daniel")
     tts_acoustic_polish: bool = Field(default=True)
+    # Optional sounddevice device index or identifying name. Empty uses the current
+    # macOS default, which is refreshed immediately before each stream opens.
+    jarvis_audio_input_device: str = Field(default="")
+    jarvis_audio_output_device: str = Field(default="")
 
     # Server
     jarvis_host: str = Field(default="127.0.0.1")

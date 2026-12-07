@@ -23,6 +23,7 @@ from typing import Awaitable, Callable
 import numpy as np
 
 from jarvis.config import Settings
+from jarvis.audio.devices import refreshed_device
 
 logger = logging.getLogger(__name__)
 
@@ -407,7 +408,15 @@ class TTSEngine:
 
             samples, sample_rate = data  # type: ignore[misc]
             if not self._stop_requested:
-                sd.play(samples, samplerate=sample_rate, blocking=True)
+                output_device = refreshed_device(
+                    sd, self.settings.jarvis_audio_output_device, "output"
+                )
+                sd.play(
+                    samples,
+                    samplerate=sample_rate,
+                    blocking=True,
+                    device=output_device,
+                )
             return
 
         voice = self.settings.tts_macos_voice or "Daniel"

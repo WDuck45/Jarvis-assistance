@@ -23,6 +23,19 @@ logger = logging.getLogger(__name__)
 StreamCallback = Callable[[str], Awaitable[None]]
 
 
+def _cloud_failure_detail(exc: Exception) -> str:
+    """Return the provider's HTTP status and error text without hiding it."""
+    response = getattr(exc, "response", None)
+    status_code = getattr(exc, "status_code", None)
+    if status_code is None and response is not None:
+        status_code = getattr(response, "status_code", None)
+
+    message = str(exc).strip() or repr(exc)
+    if status_code is not None:
+        return f"HTTP {status_code}: {message}"
+    return message
+
+
 def _is_quota_or_rate_limit_error(exc: Exception) -> bool:
     """Return True if the exception indicates HTTP 429 or exhausted quota."""
     status_code = getattr(exc, "status_code", None)
@@ -136,16 +149,19 @@ class HybridLLMRouter:
                     self.last_status = resp.status
                     return resp
                 except Exception as exc:
+                    failure_detail = _cloud_failure_detail(exc)
                     if _is_quota_or_rate_limit_error(exc):
-                        fallback_reason = f"{provider} quota/rate limit (429)"
-                        logger.warning("LLM failover (%s): %s", fallback_reason, exc)
+                        fallback_reason = f"{provider} quota/rate limit ({failure_detail})"
                     elif _is_connection_or_offline_error(exc):
-                        fallback_reason = "Mac is offline or cloud unreachable"
+                        fallback_reason = f"{provider} cloud unreachable ({failure_detail})"
                         online = False
-                        logger.warning("LLM failover (%s): %s", fallback_reason, exc)
                     else:
-                        fallback_reason = f"{provider} error: {type(exc).__name__}"
-                        logger.warning("LLM failover (%s): %s", fallback_reason, exc)
+                        fallback_reason = f"{provider} error ({failure_detail})"
+                    logger.warning(
+                        "Cloud provider %s failed; falling back. Exact error: %s",
+                        provider,
+                        failure_detail,
+                    )
                     continue
 
             # Local Ollama fallback

@@ -1,6 +1,7 @@
 """macOS system automation, file, shell, and productivity tools."""
 
 from .files import register_file_tools
+from .animations import register_animation_tools
 from .productivity import register_productivity_tools
 from .registry import ToolDefinition, ToolRegistry
 from .shell import is_destructive_shell_command, register_shell_tools
@@ -14,6 +15,7 @@ def build_default_registry() -> ToolRegistry:
     register_file_tools(registry)
     register_shell_tools(registry)
     register_productivity_tools(registry)
+    register_animation_tools(registry)
     return registry
 
 

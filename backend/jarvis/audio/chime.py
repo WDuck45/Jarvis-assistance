@@ -7,6 +7,9 @@ import logging
 
 import numpy as np
 
+from jarvis.audio.devices import refreshed_device
+from jarvis.config import Settings
+
 logger = logging.getLogger(__name__)
 
 
@@ -28,14 +31,17 @@ def generate_chime_pcm(sample_rate: int = 24000) -> np.ndarray:
     return audio
 
 
-async def play_activation_chime() -> None:
+async def play_activation_chime(settings: Settings | None = None) -> None:
     """Play the subtle activation chime without blocking the event loop."""
     def _play() -> None:
         try:
             import sounddevice as sd
 
             pcm = generate_chime_pcm(24000)
-            sd.play(pcm, samplerate=24000, blocking=True)
+            output_device = refreshed_device(
+                sd, settings.jarvis_audio_output_device if settings else "", "output"
+            )
+            sd.play(pcm, samplerate=24000, blocking=True, device=output_device)
         except Exception as exc:
             logger.debug("Chime playback skipped: %s", exc)
 

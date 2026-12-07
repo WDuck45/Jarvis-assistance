@@ -10,7 +10,7 @@ final class HudRootController: ObservableObject {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panel: FloatingPanel!
     private var statusItem: NSStatusItem!
     private var hotkeyManager: HotkeyManager!
@@ -18,6 +18,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let controller = HudRootController()
     private var cancellables = Set<AnyCancellable>()
     private var keyMonitor: Any?
+    private var outsideClickMonitor: Any?
+    private var orbDragStart: NSPoint?
+    private let panelAnchorRightKey = "jarvis.hud.panelAnchorRight"
+    private let panelAnchorTopKey = "jarvis.hud.panelAnchorTop"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -41,19 +45,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
         }
+        if let outsideClickMonitor {
+            NSEvent.removeMonitor(outsideClickMonitor)
+        }
         client.disconnect()
     }
 
     private func setupPanel() {
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-        let initialRect = NSRect(
+        var initialRect = NSRect(
             x: screenFrame.maxX - 96,
             y: screenFrame.maxY - 96,
             width: 80,
             height: 80
         )
+        let savedPosition = restoredPanelOrigin(for: initialRect.size)
+        let hasRestoredPosition = savedPosition.map { screenFrame.contains($0) } ?? false
+        if let savedOrigin = savedPosition, hasRestoredPosition {
+            initialRect.origin = savedOrigin
+        }
 
         panel = FloatingPanel(contentRect: initialRect)
+        panel.delegate = self
         panel.onEscapePressed = { [weak self] in
             self?.handleEscape()
         }
@@ -62,12 +75,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             client: client,
             controller: controller,
             onDismiss: { [weak self] in self?.collapseHud() },
-            onExpand: { [weak self] in self?.expandHud(focusInput: true) }
+            onExpand: { [weak self] in self?.expandHud(focusInput: true) },
+            onOrbDrag: { [weak self] translation, ended in self?.moveOrb(by: translation, ended: ended) }
         )
         let hostingView = NSHostingView(rootView: rootView)
         panel.contentView = hostingView
         panel.orderFrontRegardless()
-        resizePanelToFit(anchorTopRight: true)
+        resizePanelToFit(anchorTopRight: !hasRestoredPosition)
     }
 
     private func setupStatusBar() {
@@ -134,6 +148,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return nil
             }
             return event
+        }
+
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, self.controller.isExpanded else { return }
+                if !self.panel.frame.contains(NSEvent.mouseLocation) {
+                    self.collapseHud()
+                }
+            }
         }
     }
 
@@ -239,6 +264,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.setFrame(frame, display: true, animate: false)
     }
 
+    private func restoredPanelOrigin(for panelSize: NSSize) -> NSPoint? {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: panelAnchorRightKey) != nil,
+              defaults.object(forKey: panelAnchorTopKey) != nil else { return nil }
+        return NSPoint(
+            x: defaults.double(forKey: panelAnchorRightKey) - panelSize.width,
+            y: defaults.double(forKey: panelAnchorTopKey) - panelSize.height
+        )
+    }
+
+    private func moveOrb(by translation: CGSize, ended: Bool) {
+        if orbDragStart == nil { orbDragStart = panel.frame.origin }
+        guard let start = orbDragStart else { return }
+        var frame = panel.frame
+        frame.origin = NSPoint(x: start.x + translation.width, y: start.y - translation.height)
+        let visible = (panel.screen ?? NSScreen.main)?.visibleFrame ?? frame
+        frame.origin.x = min(max(frame.origin.x, visible.minX + 8), visible.maxX - frame.width - 8)
+        frame.origin.y = min(max(frame.origin.y, visible.minY + 8), visible.maxY - frame.height - 8)
+        panel.setFrameOrigin(frame.origin)
+        if ended {
+            orbDragStart = nil
+            savePanelPosition()
+        }
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        savePanelPosition()
+    }
+
+    private func savePanelPosition() {
+        // Persist the stable top-right anchor, not a size-dependent origin.
+        UserDefaults.standard.set(panel.frame.maxX, forKey: panelAnchorRightKey)
+        UserDefaults.standard.set(panel.frame.maxY, forKey: panelAnchorTopKey)
+    }
+
     @objc private func menuToggleHud() {
         toggleHudFromHotkey()
     }
@@ -266,13 +326,15 @@ struct HudRootContainer: View {
     @ObservedObject var controller: HudRootController
     var onDismiss: () -> Void
     var onExpand: () -> Void
+    var onOrbDrag: (CGSize, Bool) -> Void
 
     var body: some View {
         HudCardView(
             client: client,
             controller: controller,
             onDismiss: onDismiss,
-            onExpand: onExpand
+            onExpand: onExpand,
+            onOrbDrag: onOrbDrag
         )
     }
 }

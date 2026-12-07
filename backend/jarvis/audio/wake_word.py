@@ -8,8 +8,10 @@ import logging
 from typing import Awaitable, Callable
 
 import numpy as np
+import torch
 
 from jarvis.audio.chime import play_activation_chime
+from jarvis.audio.devices import refreshed_device
 from jarvis.audio.stt import WhisperSTT
 from jarvis.config import Settings
 
@@ -55,7 +57,8 @@ class SileroVADWrapper:
             max_prob = 0.0
             for start in range(0, len(float_audio) - VAD_CHUNK_SAMPLES + 1, VAD_CHUNK_SAMPLES):
                 chunk = float_audio[start : start + VAD_CHUNK_SAMPLES]
-                prob = float(self._model(chunk, SAMPLE_RATE))
+                tensor_chunk = torch.from_numpy(chunk).unsqueeze(0)
+                prob = float(self._model(tensor_chunk, SAMPLE_RATE))
                 if prob > max_prob:
                     max_prob = prob
             return max_prob >= self.threshold
@@ -183,54 +186,61 @@ class VoiceActivationPipeline:
                 pass
 
         try:
+            input_device = refreshed_device(
+                sd, self.settings.jarvis_audio_input_device, "input"
+            )
             stream = sd.InputStream(
                 samplerate=SAMPLE_RATE,
                 channels=1,
                 dtype="int16",
                 blocksize=FRAME_SAMPLES,
                 callback=_audio_callback,
+                device=input_device,
             )
         except Exception as exc:
             logger.warning("Could not open microphone input stream (%s).", exc)
             return
 
-        with stream:
-            logger.info("Microphone stream active (wake-word mode: %s).", mode)
-            cooldown_until = 0.0
+        try:
+            with stream:
+                logger.info("Microphone stream active (wake-word mode: %s).", mode)
+                cooldown_until = 0.0
 
-            while self._running:
-                if self._manual_trigger_event.is_set():
-                    self._manual_trigger_event.clear()
-                    await self._handle_wake_and_capture(audio_queue)
-                    cooldown_until = loop.time() + 1.0
-                    continue
+                while self._running:
+                    if self._manual_trigger_event.is_set():
+                        self._manual_trigger_event.clear()
+                        await self._handle_wake_and_capture(audio_queue)
+                        cooldown_until = loop.time() + 1.0
+                        continue
 
-                try:
-                    frame = await asyncio.wait_for(audio_queue.get(), timeout=0.25)
-                except asyncio.TimeoutError:
-                    continue
+                    try:
+                        frame = await asyncio.wait_for(audio_queue.get(), timeout=0.25)
+                    except asyncio.TimeoutError:
+                        continue
 
-                if self._paused_for_tts or loop.time() < cooldown_until:
-                    continue
+                    if self._paused_for_tts or loop.time() < cooldown_until:
+                        continue
 
-                detected = False
-                if mode == "openwakeword" and self._oww_model is not None:
-                    preds = await asyncio.to_thread(self._oww_model.predict, frame)
-                    score = max((float(v) for v in preds.values()), default=0.0)
-                    if score >= self.settings.wake_word_threshold:
-                        detected = True
-                        if hasattr(self._oww_model, "reset"):
-                            self._oww_model.reset()
-                elif mode == "porcupine" and self._porcupine is not None:
-                    fl = self._porcupine.frame_length
-                    for start in range(0, len(frame) - fl + 1, fl):
-                        if self._porcupine.process(frame[start : start + fl]) >= 0:
+                    detected = False
+                    if mode == "openwakeword" and self._oww_model is not None:
+                        preds = await asyncio.to_thread(self._oww_model.predict, frame)
+                        score = max((float(v) for v in preds.values()), default=0.0)
+                        if score >= self.settings.wake_word_threshold:
                             detected = True
-                            break
+                            if hasattr(self._oww_model, "reset"):
+                                self._oww_model.reset()
+                    elif mode == "porcupine" and self._porcupine is not None:
+                        fl = self._porcupine.frame_length
+                        for start in range(0, len(frame) - fl + 1, fl):
+                            if self._porcupine.process(frame[start : start + fl]) >= 0:
+                                detected = True
+                                break
 
-                if detected:
-                    await self._handle_wake_and_capture(audio_queue)
-                    cooldown_until = loop.time() + 1.2
+                    if detected:
+                        await self._handle_wake_and_capture(audio_queue)
+                        cooldown_until = loop.time() + 1.2
+        except asyncio.CancelledError:
+            pass
 
     async def _handle_wake_and_capture(self, audio_queue: asyncio.Queue[np.ndarray]) -> None:
         # Flush stale queued audio
@@ -241,7 +251,7 @@ class VoiceActivationPipeline:
                 break
 
         await self.on_wake()
-        await play_activation_chime()
+        await play_activation_chime(self.settings)
         await self.on_listening_state(True)
 
         self._vad.reset()

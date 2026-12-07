@@ -5,6 +5,7 @@ struct HudCardView: View {
     @ObservedObject var controller: HudRootController
     var onDismiss: () -> Void
     var onExpand: () -> Void
+    var onOrbDrag: (CGSize, Bool) -> Void
 
     @FocusState private var isInputFocused: Bool
 
@@ -26,37 +27,40 @@ struct HudCardView: View {
     }
 
     private var collapsedOrb: some View {
-        Button(action: onExpand) {
-            ZStack {
-                Circle()
-                    .fill(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.84))
-                    .frame(width: 64, height: 64)
-                    .overlay(
-                        Circle()
-                            .stroke(
-                                Color(red: 0.22, green: 0.82, blue: 0.98).opacity(0.45),
-                                lineWidth: 1
-                            )
-                    )
-                    .shadow(color: Color.black.opacity(0.45), radius: 12, x: 0, y: 6)
-
-                ArcReactorOrb(
-                    state: client.assistantState,
-                    audioLevel: client.audioLevel,
-                    isCloud: client.providerStatus.isCloud,
-                    isConnected: client.isConnected,
-                    size: 44
-                )
-            }
+        ZStack {
+            Circle()
+                .fill(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.84))
+                .frame(width: 64, height: 64)
+                .overlay(Circle().stroke(Color(red: 0.22, green: 0.82, blue: 0.98).opacity(0.45), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.45), radius: 12, x: 0, y: 6)
+            ArcReactorOrb(state: client.assistantState, audioLevel: client.audioLevel, isCloud: client.providerStatus.isCloud, isConnected: client.isConnected, size: 44)
         }
-        .buttonStyle(.plain)
+        .contentShape(Circle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { onOrbDrag($0.translation, false) }
+                .onEnded {
+                    if hypot($0.translation.width, $0.translation.height) < 4 {
+                        onOrbDrag($0.translation, true)
+                        onExpand()
+                    } else {
+                        onOrbDrag($0.translation, true)
+                    }
+                }
+        )
         .help("Click or press ⌘/ to open J.A.R.V.I.S.")
         .padding(8)
     }
 
     private var expandedCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            headerBar
+        ZStack {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color.clear)
+                .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .onTapGesture(perform: onDismiss)
+
+            VStack(alignment: .leading, spacing: 12) {
+                headerBar
 
             if client.assistantState == .listening || client.assistantState == .speaking {
                 activityStrip
@@ -70,7 +74,8 @@ struct HudCardView: View {
                 transcriptArea
             }
 
-            inputBar
+                inputBar
+            }
         }
         .padding(16)
         .frame(width: 520)

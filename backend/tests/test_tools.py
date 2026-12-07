@@ -61,3 +61,19 @@ async def test_system_stats_tool() -> None:
     assert res["ok"] is True
     assert "cpu_percent" in res
     assert res["memory"]["total_gb"] > 0
+
+
+@pytest.mark.asyncio
+async def test_generate_html_animation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import jarvis.tools.animations as animations
+
+    monkeypatch.setattr(animations, "ANIMATIONS_DIR", tmp_path)
+    registry = build_default_registry()
+    res = json.loads(await registry.execute("generate_animation", {
+        "prompt": "orbiting data nodes", "open_file": False,
+    }))
+    assert res["ok"] is True
+    assert res["format"] == "html"
+    output = Path(res["path"])
+    assert output.exists()
+    assert "canvas" in output.read_text(encoding="utf-8")
