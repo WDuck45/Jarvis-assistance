@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import QuartzCore
 import SwiftUI
 
 @MainActor
@@ -168,7 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 DispatchQueue.main.async {
-                    self?.resizePanelToFit(anchorTopRight: false)
+                    self?.resizePanelToFit(anchorTopRight: false, animated: true)
                 }
             }
             .store(in: &cancellables)
@@ -206,9 +207,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             panel.orderFrontRegardless()
         }
-        DispatchQueue.main.async { [weak self] in
-            self?.resizePanelToFit(anchorTopRight: false)
-        }
     }
 
     private func collapseHud() {
@@ -216,9 +214,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             client.stopSpeaking()
         }
         controller.isExpanded = false
-        DispatchQueue.main.async { [weak self] in
-            self?.resizePanelToFit(anchorTopRight: false)
-        }
     }
 
     private func handleEscape() {
@@ -231,7 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func resizePanelToFit(anchorTopRight: Bool) {
+    private func resizePanelToFit(anchorTopRight: Bool, animated: Bool = false) {
         guard let hosting = panel.contentView as? NSHostingView<HudRootContainer> else { return }
         let targetSize = hosting.fittingSize
         guard targetSize.width > 10, targetSize.height > 10 else { return }
@@ -252,7 +247,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if frame.maxX > screenFrame.maxX {
             frame.origin.x = screenFrame.maxX - frame.width
         }
-        panel.setFrame(frame, display: true, animate: false)
+        if animated {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.28
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel.animator().setFrame(frame, display: true)
+            }
+        } else {
+            panel.setFrame(frame, display: true, animate: false)
+        }
     }
 
     private func restoredPanelOrigin(for panelSize: NSSize) -> NSPoint? {

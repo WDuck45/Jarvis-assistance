@@ -8,6 +8,22 @@ from pathlib import Path
 import pytest
 
 from jarvis.tools import build_default_registry, is_destructive_shell_command
+from jarvis.tools import animations
+
+
+@pytest.mark.asyncio
+async def test_binary_search_animation_forces_interactive_html(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(animations, "ANIMATIONS_DIR", tmp_path)
+    result = await animations.generate_animation({
+        "prompt": "Show a binary search animation",
+        "format": "svg",
+        "open_file": False,
+    })
+    assert result["ok"] is True
+    assert result["format"] == "html"
+    html = Path(result["path"]).read_text()
+    assert "Binary Search" in html
+    assert all(token in html for token in ("low=", "mid=", "high=", "values", "function step()", "requestAnimationFrame"))
 
 
 def test_destructive_shell_detection() -> None:
@@ -76,7 +92,26 @@ async def test_generate_html_animation(tmp_path: Path, monkeypatch: pytest.Monke
     assert res["format"] == "html"
     output = Path(res["path"])
     assert output.exists()
-    assert "canvas" in output.read_text(encoding="utf-8")
+    html = output.read_text(encoding="utf-8")
+    assert "canvas" in html
+    assert "requestAnimationFrame" in html
+    assert all(control in html for control in ('id="play"', 'id="reset"', 'id="step"', 'id="speed"'))
+    assert "orbiting data nodes" in html
+
+
+@pytest.mark.asyncio
+async def test_animation_uses_topic_visual_and_html_for_svg_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(animations, "ANIMATIONS_DIR", tmp_path)
+    result = await animations.generate_animation({
+        "prompt": "Animate the solar system and label each planet",
+        "format": "svg",
+        "open_file": False,
+    })
+    html = Path(result["path"]).read_text(encoding="utf-8")
+    assert result["format"] == "html"
+    assert 'topic="solar"' in html
+    assert "Earth" in html and "Jupiter" in html
+    assert "Play" in html and "Pause" in html
 
 
 @pytest.mark.asyncio
@@ -85,4 +120,4 @@ async def test_binary_search_animation_is_interactive(tmp_path: Path, monkeypatc
     monkeypatch.setattr(animations, "ANIMATIONS_DIR", tmp_path)
     result = await animations.generate_animation({"prompt": "Binary search", "open_file": False})
     html = Path(result["path"]).read_text(encoding="utf-8")
-    assert all(token in html for token in ("low", "mid", "high", "array", "canvas", "function step", "function play", "function reset", "Python"))
+    assert all(token in html for token in ("low", "mid", "high", "values", "canvas", "function step", "function reset", "requestAnimationFrame"))

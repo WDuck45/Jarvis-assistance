@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from jarvis.audio.tts import (
     SentenceStreamTTS,
     TTSEngine,
+    apply_pcm_edge_fades,
     apply_studio_polish_pcm,
     clean_text_for_speech,
     split_complete_sentences,
@@ -66,6 +67,18 @@ def test_studio_polish_pcm_limits_and_shapes_signal() -> None:
     assert polished.shape == sine.shape
     assert np.all(np.isfinite(polished))
     assert float(np.max(np.abs(polished))) <= 0.95
+
+
+def test_pcm_edge_fades_smooth_chunk_boundaries() -> None:
+    sr = 24000
+    samples = np.ones(sr // 5, dtype=np.float32) * 0.5
+    faded = apply_pcm_edge_fades(samples, sr)
+    assert faded.shape == samples.shape
+    assert faded.dtype == np.float32
+    assert faded[0] == 0.0
+    assert faded[-1] == 0.0
+    assert 0.0 < faded[1] < faded[100] < samples[100]
+    assert 0.0 < faded[-2] < faded[-100] < samples[-100]
 
 
 def test_tts_edge_fallback_to_kokoro_70_30_blend(tmp_path) -> None:

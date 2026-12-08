@@ -13,13 +13,10 @@ struct HudCardView: View {
         Group {
             if controller.isExpanded {
                 expandedCard
-                    .transition(.asymmetric(
-                        insertion: .scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity),
-                        removal: .scale(scale: 0.97, anchor: .topTrailing).combined(with: .opacity)
-                    ))
+                    .transition(.opacity)
             } else {
                 collapsedOrb
-                    .transition(.scale(scale: 0.82).combined(with: .opacity))
+                    .transition(.opacity)
             }
         }
         .onChange(of: controller.focusNonce) { _, _ in
@@ -29,7 +26,7 @@ struct HudCardView: View {
                 }
             }
         }
-        .animation(.spring(response: 0.38, dampingFraction: 0.86), value: controller.isExpanded)
+        .animation(.easeInOut(duration: 0.28), value: controller.isExpanded)
         .animation(.easeOut(duration: 0.2), value: client.assistantState)
     }
 

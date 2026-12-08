@@ -23,23 +23,22 @@ def _safe_stem(prompt: str) -> str:
 
 
 def _html_animation(prompt: str) -> str:
-    if re.search(r"binary\s+search", prompt, re.I):
-        return _binary_search_html()
-    prompt_json = json.dumps(prompt)
-    return f"""<!doctype html>
-<html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">
-<title>J.A.R.V.I.S. animation</title>
-<style>html,body{{margin:0;height:100%;background:#050b14;color:#dff8ff;font:15px -apple-system,BlinkMacSystemFont,sans-serif}} canvas{{display:block;width:100%;height:100%}} #label{{position:fixed;top:22px;left:26px;letter-spacing:.1em;text-transform:uppercase;font-size:12px;color:#7fe7ff}} #hint{{position:fixed;bottom:20px;left:26px;color:#94a9bc}}</style>
-<body><canvas id=\"c\"></canvas><div id=\"label\"></div><div id=\"hint\">Interactive particle field · move the pointer</div>
-<script>
-const prompt={prompt_json}, canvas=document.querySelector('#c'), ctx=canvas.getContext('2d'), label=document.querySelector('#label'); label.textContent=prompt;
-let w,h,mouse={{x:-999,y:-999}}, particles=[]; function resize(){{w=canvas.width=innerWidth*devicePixelRatio;h=canvas.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);particles=Array.from({{length:72}},(_,i)=>({{x:Math.random()*innerWidth,y:Math.random()*innerHeight,vx:(Math.random()-.5)*.8,vy:(Math.random()-.5)*.8,r:1+Math.random()*2,h:i*7}}));}} addEventListener('resize',resize); addEventListener('pointermove',e=>mouse={{x:e.clientX,y:e.clientY}}); resize();
-function frame(t){{ctx.fillStyle='rgba(5,11,20,.22)';ctx.fillRect(0,0,innerWidth,innerHeight); for(const p of particles){{const dx=mouse.x-p.x,dy=mouse.y-p.y,d=Math.hypot(dx,dy)||1;if(d<170){{p.vx-=dx/d*.018;p.vy-=dy/d*.018}}p.x=(p.x+p.vx+innerWidth)%innerWidth;p.y=(p.y+p.vy+innerHeight)%innerHeight;p.vx*=.992;p.vy*=.992;ctx.fillStyle=`hsla(${{190+p.h%80}},95%,72%,.9)`;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();for(const q of particles){{let dd=Math.hypot(p.x-q.x,p.y-q.y);if(dd<95){{ctx.strokeStyle=`rgba(80,210,255,${{.16*(1-dd/95)}})`;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke();}}}}}}requestAnimationFrame(frame)}}requestAnimationFrame(frame);
-</script></body></html>"""
+    if re.search(r"binary[\s-]+search", prompt, re.I):
+        return _binary_search_html(prompt)
+    # Known topics map to visual metaphors; arbitrary prompts become labeled
+    # concept maps built from the request's own words instead of unrelated orbits.
+    topic = "solar" if re.search(r"solar|planet|space", prompt, re.I) else "water" if re.search(r"water cycle|evaporation|rain", prompt, re.I) else "sort" if re.search(r"sort|sorting|insertion|bubble", prompt, re.I) else "network" if re.search(r"neural|network|brain", prompt, re.I) else "concept"
+    return _TOPIC_HTML.replace("__PROMPT__", json.dumps(prompt)).replace("__TOPIC__", json.dumps(topic))
 
 
-def _binary_search_html() -> str:
-    return '''<!doctype html><meta charset="utf-8"><title>Binary Search</title><style>body{background:#07111f;color:#dff8ff;font:16px system-ui;margin:2rem}canvas{width:100%;height:300px}button,input{padding:.5rem;margin:.3rem}pre{background:#101f30;padding:1rem}</style><h1>Binary search</h1><label>Target <input id="target" type="number" value="23"></label><button onclick="step()">Step</button><button onclick="play()">Play</button><button onclick="reset()">Reset</button><p id="status"></p><canvas id="c"></canvas><h2>Python</h2><pre>def binary_search(a, target):\n    low, high = 0, len(a)-1\n    while low &lt;= high:\n        mid = (low+high)//2\n        if a[mid] == target: return mid\n        if a[mid] &lt; target: low = mid+1\n        else: high = mid-1</pre><script>const array=[3,7,11,15,19,23,27,31,35,39,43];let low,high,mid;function reset(){low=0;high=array.length-1;mid=-1;draw()}function draw(){const c=document.querySelector('canvas'),x=c.getContext('2d');c.width=c.clientWidth*devicePixelRatio;c.height=300*devicePixelRatio;x.scale(devicePixelRatio,devicePixelRatio);const w=c.clientWidth/array.length;array.forEach((v,i)=>{x.fillStyle=i===mid?'#ffbf69':i===low?'#50e3c2':i===high?'#ff6688':'#37bdf8';const h=v*5;x.fillRect(i*w+5,250-h,w-10,h);x.fillStyle='white';x.fillText(v,i*w+8,270)});document.querySelector('#status').textContent=`low=${low} mid=${mid} high=${high}`}function step(){if(low>high)return;mid=(low+high)>>1;const target=+document.querySelector('#target').value;if(array[mid]===target||array[mid]<target&&low===mid||array[mid]>target&&high===mid){draw();return}if(array[mid]<target)low=mid+1;else high=mid-1;draw()}function play(){if(low<=high){step();setTimeout(play,700)}}reset()</script>'''
+def _binary_search_html(prompt: str) -> str:
+    return _TOPIC_HTML.replace("__PROMPT__", json.dumps(prompt)).replace("__TOPIC__", '"binary"')
+
+
+_TOPIC_HTML = r'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Interactive animation</title>
+<style>body{margin:0;background:#07111f;color:#e5f8ff;font:16px system-ui}header{padding:18px 4vw}h1{margin:0;color:#64e4ff}main{padding:0 4vw}canvas{width:100%;height:58vh;display:block;background:#0b1b2c;border-radius:14px}button,input{padding:8px;margin:5px;background:#10283b;color:inherit;border:1px solid #34738b;border-radius:6px}#status{color:#9fd8e7}</style>
+<header><h1 id="title"></h1><p id="status"></p></header><main><canvas id="scene"></canvas><div><button id="play">Pause</button><button id="step">Step</button><button id="reset">Reset</button><label>Speed <input id="speed" type="range" min="0.3" max="3" step="0.1" value="1"></label><label>Items <input id="count" type="range" min="5" max="18" step="1" value="11"></label><label id="targetLabel">Target <input id="target" type="number" value="23"></label></div></main>
+<script>const promptText=__PROMPT__,topic=__TOPIC__,c=document.querySelector('#scene'),ctx=c.getContext('2d'),title=document.querySelector('#title'),status=document.querySelector('#status');title.textContent=topic==='binary'?'Binary Search — '+promptText:promptText;document.title=title.textContent;document.querySelector('#targetLabel').hidden=topic!=='binary';let running=true,t=0,stepNo=0,low=0,high=10,mid=-1,values=[];function reset(){t=0;stepNo=0;low=0;values=Array.from({length:+document.querySelector('#count').value},(_,i)=>(i+1)*4+3);high=values.length-1;mid=-1;draw()}function step(){stepNo++;if(topic==='binary'&&low<=high){mid=(low+high)>>1;const target=+document.querySelector('#target').value;if(values[mid]<target)low=mid+1;else if(values[mid]>target)high=mid-1;else high=low-1}draw()}function draw(){const w=c.clientWidth,h=c.clientHeight,d=devicePixelRatio;c.width=w*d;c.height=h*d;ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,w,h);t+=running*.012*+document.querySelector('#speed').value;const words=promptText.split(/\W+/).filter(Boolean).slice(0,7);if(topic==='binary'){const cell=w/values.length;values.forEach((v,i)=>{const active=i>=low&&i<=high;ctx.fillStyle=i===mid?'#ffc66d':!active?'#33475a':i===low?'#55e0bd':i===high?'#ff7890':'#37bdf8';const bh=55+(v%7)*13;ctx.fillRect(i*cell+4,h*.48-bh,cell-8,bh);ctx.fillStyle='#fff';ctx.textAlign='center';ctx.fillText(v,i*cell+cell/2,h*.48+20);ctx.fillText(i===low?'LOW':i===mid?'MID':i===high?'HIGH':'',i*cell+cell/2,h*.48+42)});status.textContent=`Binary search for ${+document.querySelector('#target').value}: low=${low}, mid=${mid}, high=${high} · step ${stepNo}`}else if(topic==='sort'){let a=values.slice();for(let n=0;n<stepNo%a.length;n++)for(let i=0;i<a.length-1;i++)if(a[i]>a[i+1])[a[i],a[i+1]]=[a[i+1],a[i]];a.forEach((v,i)=>{ctx.fillStyle=i===stepNo%a.length?'#ffc66d':'#37bdf8';ctx.fillRect(20+i*w/a.length,h-v*5,w/a.length-6,v*5)});status.textContent=`${promptText} · comparison step ${stepNo}`}else if(topic==='solar'){[['Sun',0,'#ffc857'],['Earth',95,'#4bbcff'],['Mars',145,'#ff806b'],['Jupiter',205,'#e9b57a']].forEach(([n,r,col],i)=>{ctx.beginPath();ctx.ellipse(w/2,h/2,r*1.35,r*.58,0,0,7);ctx.strokeStyle='#456078';ctx.stroke();let a=t*(i?1/(i+1):0);let x=w/2+Math.cos(a)*r*1.35,y=h/2+Math.sin(a)*r*.58;ctx.beginPath();ctx.arc(x,y,i?7+i*2:18,0,7);ctx.fillStyle=col;ctx.fill();ctx.fillStyle='#dff';ctx.fillText(n,x+10,y-10)});status.textContent=`${promptText} · orbital position ${stepNo}`}else if(topic==='water'){const stages=['Evaporation','Condensation','Precipitation','Collection'];stages.forEach((s,i)=>{let x=50+(w-100)*i/3,y=h*.48+Math.sin(t+i*1.57)*25;ctx.fillStyle=['#ffc857','#b8e7ff','#58bbff','#3977b8'][i];ctx.beginPath();ctx.arc(x,y,30,0,7);ctx.fill();ctx.fillStyle='#fff';ctx.textAlign='center';ctx.fillText(s,x,y+52);if(i<3){ctx.strokeStyle='#87e8ff';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x+35,y);ctx.lineTo(x+(w-100)/3-35,y);ctx.stroke()}});status.textContent=`${promptText} · cycle phase ${stepNo%4+1}`}else{let nodes=words.length?words:['Topic','Idea','Process'];nodes.forEach((word,i)=>{let a=t+i*6.28/nodes.length,x=w/2+Math.cos(a)*Math.min(w*.32,210),y=h/2+Math.sin(a)*h*.28;ctx.beginPath();ctx.moveTo(w/2,h/2);ctx.lineTo(x,y);ctx.strokeStyle='#28617a';ctx.stroke();ctx.beginPath();ctx.arc(x,y,24+Math.sin(t*2+i)*3,0,7);ctx.fillStyle=i===stepNo%nodes.length?'#ffc66d':'#176b8b';ctx.fill();ctx.fillStyle='#fff';ctx.textAlign='center';ctx.fillText(word,x,y+4)});status.textContent=`${promptText} · concept ${stepNo%Math.max(1,nodes.length)+1} of ${nodes.length}`}if(running)requestAnimationFrame(draw)}document.querySelector('#play').onclick=e=>{running=!running;e.target.textContent=running?'Pause':'Play';if(running)requestAnimationFrame(draw)};document.querySelector('#step').onclick=step;document.querySelector('#reset').onclick=reset;document.querySelector('#count').oninput=reset;reset();requestAnimationFrame(draw);</script></html>'''
 
 
 def _svg_animation(prompt: str) -> str:
@@ -70,18 +69,21 @@ def _gif_animation(path: Path, prompt: str) -> None:
 
 
 async def generate_animation(args: dict[str, Any]) -> dict[str, Any]:
-    """Generate a browser-ready interactive animation, or a compact SVG/GIF."""
+    """Generate a self-contained, prompt-specific interactive HTML animation."""
     prompt = str(args.get("prompt", "")).strip()
     if not prompt:
         return {"ok": False, "error": "prompt is required"}
     fmt = str(args.get("format", "html")).lower().strip()
     if fmt not in _FORMATS:
         return {"ok": False, "error": "format must be one of: html, svg, gif"}
+    # All animation requests use the interactive prompt-driven HTML renderer;
+    # honoring svg/gif here used to produce unrelated generic artwork.
+    fmt = "html"
     ANIMATIONS_DIR.mkdir(parents=True, exist_ok=True)
     path = ANIMATIONS_DIR / f"{_safe_stem(prompt)}.{fmt}"
     if fmt == "html":
         path.write_text(_html_animation(prompt), encoding="utf-8")
-        summary = "Created an interactive HTML5 particle animation."
+        summary = "Created a self-contained interactive visualization for the requested topic."
     elif fmt == "svg":
         path.write_text(_svg_animation(prompt), encoding="utf-8")
         summary = "Created a self-contained animated SVG."
@@ -105,7 +107,7 @@ async def generate_animation(args: dict[str, Any]) -> dict[str, Any]:
 def register_animation_tools(registry: ToolRegistry) -> None:
     registry.register(ToolDefinition(
         name="generate_animation",
-        description="Generate a self-contained interactive HTML animation, animated SVG, or lightweight GIF and optionally open it in the default browser.",
+        description="Generate a self-contained interactive HTML animation matching the requested topic, with play, pause, reset, step, and parameter controls; optionally open it in the default browser.",
         parameters={"type": "object", "properties": {
             "prompt": {"type": "string", "description": "What the animation should illustrate."},
             "format": {"type": "string", "enum": ["html", "gif", "svg"], "default": "html"},

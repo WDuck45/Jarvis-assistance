@@ -176,14 +176,23 @@ class VoiceActivationPipeline:
         loop = asyncio.get_running_loop()
         audio_queue: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=64)
 
+        def _enqueue_audio(chunk: np.ndarray) -> None:
+            try:
+                audio_queue.put_nowait(chunk)
+            except asyncio.QueueFull:
+                # Drop the oldest queued frame to keep latency bounded.
+                try:
+                    audio_queue.get_nowait()
+                    audio_queue.put_nowait(chunk)
+                except (asyncio.QueueEmpty, asyncio.QueueFull):
+                    pass
+
         def _audio_callback(indata: np.ndarray, _frames: int, _time_info: object, status: object) -> None:
             if status:
                 logger.debug("Audio input status: %s", status)
-            chunk = indata[:, 0].copy()
-            try:
-                loop.call_soon_threadsafe(audio_queue.put_nowait, chunk)
-            except asyncio.QueueFull:
-                pass
+            # PortAudio reuses its input buffer after this callback returns.
+            chunk = np.array(indata[:, 0], dtype=np.int16, copy=True)
+            loop.call_soon_threadsafe(_enqueue_audio, chunk)
 
         try:
             input_device = refreshed_device(

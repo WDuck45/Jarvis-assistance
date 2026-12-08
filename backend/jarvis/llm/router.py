@@ -190,7 +190,7 @@ class HybridLLMRouter:
             "openrouter": ("https://openrouter.ai/api/v1", self.settings.openrouter_api_key.strip(), self.settings.openrouter_model),
         }
         base_url, api_key, model = specs[provider]
-        client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=4.0, max_retries=0)
+        client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=6.0, max_retries=0)
         kwargs: dict[str, Any] = {
             "model": model,
             "messages": messages,

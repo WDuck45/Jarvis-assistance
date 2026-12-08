@@ -18,12 +18,14 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from typing import Awaitable, Callable
 
 import numpy as np
 
 from jarvis.config import Settings
 from jarvis.audio.devices import refreshed_device
+from jarvis.audio.playback import playback_lock
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +96,7 @@ def split_complete_sentences(buffer: str) -> tuple[list[str], str]:
     return complete, remainder
 
 def apply_studio_polish_pcm(samples: np.ndarray, sample_rate: int) -> np.ndarray:
-    """Apply subtle high-pass, vocal compression, and 14ms studio sheen in pure NumPy."""
+    """Apply subtle high-pass, vocal compression, and peak control in pure NumPy."""
     if samples.size == 0:
         return samples.astype(np.float32)
 
@@ -102,8 +104,8 @@ def apply_studio_polish_pcm(samples: np.ndarray, sample_rate: int) -> np.ndarray
     if x.ndim > 1:
         x = np.mean(x, axis=1)
 
-    # 1. Gentle ~85 Hz first-order high-pass filter to remove low-end mud
-    rc = 1.0 / (2.0 * np.pi * 85.0)
+    # 1. Gentle ~65 Hz first-order high-pass filter to remove rumble without thinning speech.
+    rc = 1.0 / (2.0 * np.pi * 65.0)
     dt = 1.0 / float(max(8000, sample_rate))
     alpha_hp = rc / (rc + dt)
     hp = np.empty_like(x)
@@ -123,7 +125,7 @@ def apply_studio_polish_pcm(samples: np.ndarray, sample_rate: int) -> np.ndarray
             hp[i] = prev_y
             prev_x = cur_x
 
-    # 2. Gentle studio vocal compression (block RMS envelope, ~2.4:1 ratio above -18 dBFS)
+    # 2. Gentle vocal compression (block RMS envelope, ~2:1 ratio above -16 dBFS)
     win = max(1, int(sample_rate * 0.012))
     padded = np.pad(hp * hp, (win // 2, win - 1 - win // 2), mode="edge")
     csum = np.cumsum(padded, dtype=np.float64)
@@ -133,29 +135,39 @@ def apply_studio_polish_pcm(samples: np.ndarray, sample_rate: int) -> np.ndarray
     elif len(rms) < len(hp):
         rms = np.pad(rms, (0, len(hp) - len(rms)), mode="edge")
 
-    threshold = 0.125  # ~ -18 dBFS
-    ratio = 2.4
+    threshold = 0.158  # ~ -16 dBFS
+    ratio = 2.0
     gain = np.ones_like(rms, dtype=np.float32)
     over = rms > threshold
     if np.any(over):
         target_rms = threshold * np.power(rms[over] / threshold, 1.0 / ratio)
         gain[over] = (target_rms / rms[over]).astype(np.float32)
-    compressed = hp * gain * 1.12  # subtle +1 dB makeup presence
+    polished = hp * gain * 1.08  # subtle makeup gain
 
-    # 3. Very subtle 14ms early-reflection studio sheen (8.5% wet, no echo tail)
-    delay_samples = max(1, int(sample_rate * 0.014))
-    if len(compressed) > delay_samples:
-        sheen = np.zeros_like(compressed)
-        sheen[delay_samples:] = compressed[:-delay_samples]
-        polished = compressed * 0.94 + sheen * 0.085
-    else:
-        polished = compressed
-
-    # 4. Soft peak limiter at 0.95
+    # 3. Transparent peak control; avoid saturation that can add harshness.
     peak = float(np.max(np.abs(polished)))
     if peak > 0.95:
-        polished = np.tanh(polished / 0.95) * 0.95
+        polished *= 0.95 / peak
     return polished.astype(np.float32)
+
+
+def apply_pcm_edge_fades(samples: np.ndarray, sample_rate: int, fade_ms: float = 5.0) -> np.ndarray:
+    """Apply short cosine ramps to sentence PCM so chunk boundaries do not click."""
+    x = np.asarray(samples, dtype=np.float32).copy()
+    if x.size == 0:
+        return x
+    frame_count = x.shape[0]
+    ramp_len = min(frame_count // 2, max(1, int(sample_rate * fade_ms / 1000.0)))
+    if ramp_len < 2:
+        return x
+    ramp = (0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, ramp_len, dtype=np.float32)))
+    if x.ndim > 1:
+        x[:ramp_len] *= ramp[:, None]
+        x[-ramp_len:] *= ramp[::-1, None]
+    else:
+        x[:ramp_len] *= ramp
+        x[-ramp_len:] *= ramp[::-1]
+    return x
 
 
 def _decode_mp3_to_pcm(mp3_bytes: bytes, polish: bool) -> tuple[np.ndarray, int]:
@@ -173,7 +185,7 @@ def _decode_mp3_to_pcm(mp3_bytes: bytes, polish: bool) -> tuple[np.ndarray, int]
                 if polish:
                     cmd.extend([
                         "-af",
-                        "highpass=f=85,acompressor=threshold=-18dB:ratio=2.4:attack=8:release=85:makeup=1.2dB,aecho=0.85:0.88:14:0.085,alimiter=limit=0.95",
+                        "highpass=f=65,acompressor=threshold=-16dB:ratio=2:attack=8:release=85:makeup=0.7dB,alimiter=limit=0.95",
                     ])
                 cmd.extend(["-ar", "24000", "-ac", "1", "-c:a", "pcm_f32le", wav_tmp.name])
                 subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
@@ -219,6 +231,9 @@ class TTSEngine:
         self._active_engine: str = "macos_say"
         self._stop_requested = False
         self._current_proc: subprocess.Popen[bytes] | None = None
+        self._state_lock = threading.Lock()
+        self._synthesis_lock = threading.Lock()
+        self._generation = 0
         self._init_engine()
 
     @property
@@ -292,12 +307,14 @@ class TTSEngine:
             self._kokoro = kokoro
             return True
         except Exception as exc:
-            logger.warning("Failed to initialize kokoro-onnx: %s", exc)
+            logger.warning("Failed to initialize kokoro-onnx: %r", exc)
             return False
 
     def stop(self) -> None:
         """Immediately interrupt active speech synthesis/playback."""
-        self._stop_requested = True
+        with self._state_lock:
+            self._stop_requested = True
+            self._generation += 1
         try:
             import sounddevice as sd
 
@@ -311,7 +328,12 @@ class TTSEngine:
                 pass
 
     def reset_stop(self) -> None:
-        self._stop_requested = False
+        with self._state_lock:
+            self._stop_requested = False
+
+    def _generation_is_current(self, generation: int) -> bool:
+        with self._state_lock:
+            return not self._stop_requested and self._generation == generation
 
     def _synthesize_edge_sync(self, text: str) -> tuple[np.ndarray, int]:
         import edge_tts
@@ -331,9 +353,16 @@ class TTSEngine:
                     chunks.append(item["data"])
             return b"".join(chunks)
 
-        mp3_bytes = asyncio.run(asyncio.wait_for(_fetch_mp3(), timeout=12.0))
-        if not mp3_bytes:
-            raise RuntimeError("edge-tts returned empty audio stream")
+        async def _fetch_with_empty_retry() -> bytes:
+            for attempt in range(2):
+                mp3_bytes = await asyncio.wait_for(_fetch_mp3(), timeout=15.0)
+                if mp3_bytes:
+                    return mp3_bytes
+                if attempt == 0 and not self._stop_requested:
+                    await asyncio.sleep(0.15)
+            raise RuntimeError("edge-tts returned empty audio stream after one retry")
+
+        mp3_bytes = asyncio.run(_fetch_with_empty_retry())
         return _decode_mp3_to_pcm(mp3_bytes, polish=self.settings.tts_acoustic_polish)
 
     def _synthesize_kokoro_sync(self, text: str) -> tuple[np.ndarray, int]:
@@ -375,7 +404,16 @@ class TTSEngine:
 
     def synthesize_sentence_sync(self, sentence: str) -> tuple[str, tuple[np.ndarray, int] | str] | None:
         """Synthesize a sentence to polished PCM, or ('say', text) for macOS say fallback."""
-        if self._stop_requested:
+        with self._state_lock:
+            if self._stop_requested:
+                return None
+            generation = self._generation
+        # Neural runtimes and edge-tts clients may not support concurrent calls.
+        with self._synthesis_lock:
+            return self._synthesize_sentence_locked(sentence, generation)
+
+    def _synthesize_sentence_locked(self, sentence: str, generation: int) -> tuple[str, tuple[np.ndarray, int] | str] | None:
+        if not self._generation_is_current(generation):
             return None
         text = clean_text_for_speech(sentence)
         if not text:
@@ -385,28 +423,37 @@ class TTSEngine:
         if self.settings.tts_engine == "edge" and self._edge_available:
             try:
                 pcm = self._synthesize_edge_sync(text)
+                if not self._generation_is_current(generation):
+                    return None
                 self._active_engine = "edge-tts"
-                return ("pcm", pcm)
+                return ("pcm", (apply_pcm_edge_fades(*pcm), pcm[1]))
             except Exception as exc:
-                logger.warning("edge-tts unavailable (%s); falling back to offline TTS.", exc)
+                logger.warning(
+                    "edge-tts unavailable (%s); falling back to offline TTS.",
+                    repr(exc) if str(exc) else type(exc).__name__,
+                )
 
         # 2. Offline neural fallback: kokoro-onnx (70/30 bm_george + bm_lewis blend)
         if self.settings.tts_engine in ("edge", "kokoro") and self._try_load_kokoro():
             try:
                 pcm = self._synthesize_kokoro_sync(text)
+                if not self._generation_is_current(generation):
+                    return None
                 self._active_engine = "kokoro"
-                return ("pcm", pcm)
+                return ("pcm", (apply_pcm_edge_fades(*pcm), pcm[1]))
             except Exception as exc:
-                logger.warning("Kokoro synthesis failed (%s); checking next fallback.", exc)
+                logger.warning("Kokoro synthesis failed (%r); checking next fallback.", exc)
 
         # 3. Offline Piper fallback
         if self.settings.tts_engine in ("edge", "kokoro", "piper") and self._piper_available:
             try:
                 pcm = self._synthesize_piper_sync(text)
+                if not self._generation_is_current(generation):
+                    return None
                 self._active_engine = "piper"
-                return ("pcm", pcm)
+                return ("pcm", (apply_pcm_edge_fades(*pcm), pcm[1]))
             except Exception as exc:
-                logger.warning("Piper synthesis failed (%s); falling back to macOS say.", exc)
+                logger.warning("Piper synthesis failed (%r); falling back to macOS say.", exc)
 
         # 4. Zero-setup macOS native British butler fallback
         self._active_engine = "macos_say"
@@ -425,12 +472,14 @@ class TTSEngine:
                 output_device = refreshed_device(
                     sd, self.settings.jarvis_audio_output_device, "output"
                 )
-                sd.play(
-                    samples,
-                    samplerate=sample_rate,
-                    blocking=True,
-                    device=output_device,
-                )
+                with playback_lock:
+                    if not self._stop_requested:
+                        sd.play(
+                            np.array(samples, dtype=np.float32, copy=True),
+                            samplerate=sample_rate,
+                            blocking=True,
+                            device=output_device,
+                        )
             return
 
         voice = self.settings.tts_macos_voice or "Daniel"
@@ -463,13 +512,16 @@ class SentenceStreamTTS:
         self.engine = engine
         self.on_speaking_state = on_speaking_state
         self.on_sentence_start = on_sentence_start
-        self._queue: asyncio.Queue[tuple[str, Future] | None] = asyncio.Queue()
+        self._queue: asyncio.Queue[tuple[str, Future, int] | None] = asyncio.Queue()
         self._buffer = ""
         self._worker_task: asyncio.Task[None] | None = None
         self._speaking = False
         self._cancelled = False
+        self._generation = 0
 
     def start(self) -> None:
+        self._generation += 1
+        generation = self._generation
         self.engine.reset_stop()
         self._cancelled = False
         self._buffer = ""
@@ -478,12 +530,12 @@ class SentenceStreamTTS:
                 self._queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-        self._worker_task = asyncio.create_task(self._playback_loop())
+        self._worker_task = asyncio.create_task(self._playback_loop(generation))
 
     def _enqueue_sentence(self, sentence: str) -> None:
         loop = asyncio.get_running_loop()
         synth_future = loop.run_in_executor(None, self.engine.synthesize_sentence_sync, sentence)
-        self._queue.put_nowait((sentence, synth_future))
+        self._queue.put_nowait((sentence, synth_future, self._generation))
 
     async def feed_delta(self, delta: str) -> None:
         if not delta:
@@ -504,6 +556,7 @@ class SentenceStreamTTS:
             self._worker_task = None
 
     async def cancel(self) -> None:
+        self._generation += 1
         self._cancelled = True
         self.engine.stop()
         self._buffer = ""
@@ -520,20 +573,32 @@ class SentenceStreamTTS:
                 await self._worker_task
             except asyncio.CancelledError:
                 pass
+            except Exception:
+                logger.exception("TTS playback worker failed during cancellation.")
             self._worker_task = None
         if self._speaking and self.on_speaking_state:
             self._speaking = False
-            await self.on_speaking_state(False)
+            try:
+                await self.on_speaking_state(False)
+            except Exception:
+                logger.exception("Failed to publish stopped TTS state during cancellation.")
 
-    async def _playback_loop(self) -> None:
+    async def _playback_loop(self, generation: int) -> None:
         while True:
+            if generation != self._generation or self._cancelled:
+                break
             item = await self._queue.get()
             if item is None:
                 break
-            sentence, synth_future = item
+            sentence, synth_future, item_generation = item
             try:
                 payload = await synth_future
             except asyncio.CancelledError:
+                break
+            except Exception:
+                logger.exception("TTS synthesis worker failed.")
+                continue
+            if item_generation != generation or generation != self._generation:
                 break
             if payload is None:
                 continue
@@ -546,7 +611,10 @@ class SentenceStreamTTS:
             # Reveal only when sound actually begins; this keeps the HUD and voice aligned.
             if self.on_sentence_start:
                 await self.on_sentence_start(sentence)
-            await asyncio.to_thread(self.engine.play_synthesized_sync, payload)
+            try:
+                await asyncio.to_thread(self.engine.play_synthesized_sync, payload)
+            except Exception:
+                logger.exception("TTS playback failed.")
         if self._speaking:
             self._speaking = False
             if self.on_speaking_state:

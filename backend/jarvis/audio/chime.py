@@ -8,6 +8,7 @@ import logging
 import numpy as np
 
 from jarvis.audio.devices import refreshed_device
+from jarvis.audio.playback import playback_lock
 from jarvis.config import Settings
 
 logger = logging.getLogger(__name__)
@@ -41,7 +42,8 @@ async def play_activation_chime(settings: Settings | None = None) -> None:
             output_device = refreshed_device(
                 sd, settings.jarvis_audio_output_device if settings else "", "output"
             )
-            sd.play(pcm, samplerate=24000, blocking=True, device=output_device)
+            with playback_lock:
+                sd.play(pcm.copy(), samplerate=24000, blocking=True, device=output_device)
         except Exception as exc:
             logger.debug("Chime playback skipped: %s", exc)
 
