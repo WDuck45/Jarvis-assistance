@@ -23,6 +23,8 @@ def _safe_stem(prompt: str) -> str:
 
 
 def _html_animation(prompt: str) -> str:
+    if re.search(r"binary\s+search", prompt, re.I):
+        return _binary_search_html()
     prompt_json = json.dumps(prompt)
     return f"""<!doctype html>
 <html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">
@@ -34,6 +36,10 @@ const prompt={prompt_json}, canvas=document.querySelector('#c'), ctx=canvas.getC
 let w,h,mouse={{x:-999,y:-999}}, particles=[]; function resize(){{w=canvas.width=innerWidth*devicePixelRatio;h=canvas.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);particles=Array.from({{length:72}},(_,i)=>({{x:Math.random()*innerWidth,y:Math.random()*innerHeight,vx:(Math.random()-.5)*.8,vy:(Math.random()-.5)*.8,r:1+Math.random()*2,h:i*7}}));}} addEventListener('resize',resize); addEventListener('pointermove',e=>mouse={{x:e.clientX,y:e.clientY}}); resize();
 function frame(t){{ctx.fillStyle='rgba(5,11,20,.22)';ctx.fillRect(0,0,innerWidth,innerHeight); for(const p of particles){{const dx=mouse.x-p.x,dy=mouse.y-p.y,d=Math.hypot(dx,dy)||1;if(d<170){{p.vx-=dx/d*.018;p.vy-=dy/d*.018}}p.x=(p.x+p.vx+innerWidth)%innerWidth;p.y=(p.y+p.vy+innerHeight)%innerHeight;p.vx*=.992;p.vy*=.992;ctx.fillStyle=`hsla(${{190+p.h%80}},95%,72%,.9)`;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();for(const q of particles){{let dd=Math.hypot(p.x-q.x,p.y-q.y);if(dd<95){{ctx.strokeStyle=`rgba(80,210,255,${{.16*(1-dd/95)}})`;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke();}}}}}}requestAnimationFrame(frame)}}requestAnimationFrame(frame);
 </script></body></html>"""
+
+
+def _binary_search_html() -> str:
+    return '''<!doctype html><meta charset="utf-8"><title>Binary Search</title><style>body{background:#07111f;color:#dff8ff;font:16px system-ui;margin:2rem}canvas{width:100%;height:300px}button,input{padding:.5rem;margin:.3rem}pre{background:#101f30;padding:1rem}</style><h1>Binary search</h1><label>Target <input id="target" type="number" value="23"></label><button onclick="step()">Step</button><button onclick="play()">Play</button><button onclick="reset()">Reset</button><p id="status"></p><canvas id="c"></canvas><h2>Python</h2><pre>def binary_search(a, target):\n    low, high = 0, len(a)-1\n    while low &lt;= high:\n        mid = (low+high)//2\n        if a[mid] == target: return mid\n        if a[mid] &lt; target: low = mid+1\n        else: high = mid-1</pre><script>const array=[3,7,11,15,19,23,27,31,35,39,43];let low,high,mid;function reset(){low=0;high=array.length-1;mid=-1;draw()}function draw(){const c=document.querySelector('canvas'),x=c.getContext('2d');c.width=c.clientWidth*devicePixelRatio;c.height=300*devicePixelRatio;x.scale(devicePixelRatio,devicePixelRatio);const w=c.clientWidth/array.length;array.forEach((v,i)=>{x.fillStyle=i===mid?'#ffbf69':i===low?'#50e3c2':i===high?'#ff6688':'#37bdf8';const h=v*5;x.fillRect(i*w+5,250-h,w-10,h);x.fillStyle='white';x.fillText(v,i*w+8,270)});document.querySelector('#status').textContent=`low=${low} mid=${mid} high=${high}`}function step(){if(low>high)return;mid=(low+high)>>1;const target=+document.querySelector('#target').value;if(array[mid]===target||array[mid]<target&&low===mid||array[mid]>target&&high===mid){draw();return}if(array[mid]<target)low=mid+1;else high=mid-1;draw()}function play(){if(low<=high){step();setTimeout(play,700)}}reset()</script>'''
 
 
 def _svg_animation(prompt: str) -> str:

@@ -24,6 +24,7 @@ struct HudCardView: View {
                 }
             }
         }
+        .transaction { $0.animation = nil }
     }
 
     private var collapsedOrb: some View {
@@ -32,7 +33,7 @@ struct HudCardView: View {
                 .fill(Color(red: 0.05, green: 0.08, blue: 0.14).opacity(0.84))
                 .frame(width: 64, height: 64)
                 .overlay(Circle().stroke(Color(red: 0.22, green: 0.82, blue: 0.98).opacity(0.45), lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.45), radius: 12, x: 0, y: 6)
+                .shadow(color: Color.black.opacity(0.35), radius: 5, x: 0, y: 2)
             ArcReactorOrb(state: client.assistantState, audioLevel: client.audioLevel, isCloud: client.providerStatus.isCloud, isConnected: client.isConnected, size: 44)
         }
         .contentShape(Circle())
@@ -100,7 +101,7 @@ struct HudCardView: View {
                     lineWidth: 1
                 )
         )
-        .shadow(color: Color.black.opacity(0.55), radius: 22, x: 0, y: 12)
+        .shadow(color: Color.black.opacity(0.35), radius: 8, x: 0, y: 4)
         .padding(10)
     }
 

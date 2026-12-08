@@ -42,6 +42,13 @@ def test_sentence_splitter_and_markdown_cleanup() -> None:
     assert "..." in cleaned
 
 
+def test_speech_cleanup_removes_fillers_and_smooths_short_breaks() -> None:
+    assert clean_text_for_speech("**Um**, this works. uh! Ready") == "this works. Ready"
+    sentences, tail = split_complete_sentences("It works. And it is ready.")
+    assert sentences == ["It works, And it is ready."]
+    assert tail == ""
+
+
 def test_studio_polish_pcm_limits_and_shapes_signal() -> None:
     sr = 24000
     t = np.linspace(0, 0.25, int(sr * 0.25), endpoint=False, dtype=np.float32)

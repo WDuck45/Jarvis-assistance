@@ -14,3 +14,4 @@ macos-hud/.build/
 
 # Downloaded local AI models (re-downloaded via setup.sh)
 models/
+.aider*

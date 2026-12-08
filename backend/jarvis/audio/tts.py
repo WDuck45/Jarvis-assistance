@@ -50,34 +50,48 @@ def clean_text_for_speech(text: str) -> str:
     cleaned = re.sub(r"[#*~]", "", cleaned)
     # Pronounce J.A.R.V.I.S. smoothly instead of spelling letters
     cleaned = re.sub(r"\bJ\.A\.R\.V\.I\.S\.?", "Jarvis", cleaned, flags=re.IGNORECASE)
-    # Preserve ellipses & em-dashes with clean spacing for dry comedic timing
+    # Protect ellipses before normalizing punctuation
     cleaned = cleaned.replace("…", "...")
-    cleaned = re.sub(r"\.{3,}", "... ", cleaned)
+    cleaned = re.sub(r"\.{3,}", " __ELLIPSIS__ ", cleaned)
     cleaned = re.sub(r"\s*(?:—|--)\s*", " — ", cleaned)
+    cleaned = re.sub(r"\b(?:um+|uh+|erm+|ah+)\b[,!?.]*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+([,.;!?])", r"\1", cleaned)
+    cleaned = re.sub(r"\.{2,}", ".", cleaned)
+    cleaned = re.sub(r"([!?])\s*[.!?]+\s*", r"\1 ", cleaned)
+    cleaned = re.sub(r"\s*__ELLIPSIS__\s*", " ... ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned)
     return cleaned.strip()
 
 
 def split_complete_sentences(buffer: str) -> tuple[list[str], str]:
     """Split buffer into complete speakable sentences and remaining tail."""
-    parts = _SENTENCE_BOUNDARY_RE.split(buffer)
+    smoothed = re.sub(
+        r"[.!?]+\s+(?=(?:And|But|So|Then|Also|Which|That)\b)",
+        r", ",
+        buffer,
+    )
+    parts = _SENTENCE_BOUNDARY_RE.split(smoothed)
     if len(parts) <= 1:
+        trimmed = smoothed.strip()
+        # If joining short clauses removed the mid-boundary and the whole phrase
+        # already ends with sentence-ending punctuation, treat it as complete.
+        if smoothed != buffer and re.search(r'[.!?]["\')\]]*$', trimmed):
+            return [trimmed], ""
         # Flush long clauses on comma/semicolon/em-dash if buffer exceeds 150 chars
-        if len(buffer) > 150:
+        if len(smoothed) > 150:
             idx = max(
-                buffer.rfind(", "),
-                buffer.rfind("; "),
-                buffer.rfind(": "),
-                buffer.rfind(" — "),
+                smoothed.rfind(", "),
+                smoothed.rfind("; "),
+                smoothed.rfind(": "),
+                smoothed.rfind(" — "),
             )
             if idx > 36:
-                split_at = idx + (3 if buffer[idx : idx + 3] == " — " else 1)
-                return [buffer[:split_at].strip()], buffer[split_at:].lstrip()
-        return [], buffer
+                split_at = idx + (3 if smoothed[idx : idx + 3] == " — " else 1)
+                return [smoothed[:split_at].strip()], smoothed[split_at:].lstrip()
+        return [], smoothed
     complete = [p.strip() for p in parts[:-1] if p.strip()]
     remainder = parts[-1]
     return complete, remainder
-
 
 def apply_studio_polish_pcm(samples: np.ndarray, sample_rate: int) -> np.ndarray:
     """Apply subtle high-pass, vocal compression, and 14ms studio sheen in pure NumPy."""

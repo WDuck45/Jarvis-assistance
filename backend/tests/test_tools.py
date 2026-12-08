@@ -77,3 +77,12 @@ async def test_generate_html_animation(tmp_path: Path, monkeypatch: pytest.Monke
     output = Path(res["path"])
     assert output.exists()
     assert "canvas" in output.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_binary_search_animation_is_interactive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import jarvis.tools.animations as animations
+    monkeypatch.setattr(animations, "ANIMATIONS_DIR", tmp_path)
+    result = await animations.generate_animation({"prompt": "Binary search", "open_file": False})
+    html = Path(result["path"]).read_text(encoding="utf-8")
+    assert all(token in html for token in ("low", "mid", "high", "array", "canvas", "function step", "function play", "function reset", "Python"))
