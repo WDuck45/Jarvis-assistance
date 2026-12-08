@@ -5,7 +5,7 @@ struct HudCardView: View {
     @ObservedObject var controller: HudRootController
     var onDismiss: () -> Void
     var onExpand: () -> Void
-    var onOrbDrag: (CGSize, Bool) -> Void
+    var onOrbDrag: (Bool) -> Void
 
     @FocusState private var isInputFocused: Bool
 
@@ -13,8 +13,13 @@ struct HudCardView: View {
         Group {
             if controller.isExpanded {
                 expandedCard
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity),
+                        removal: .scale(scale: 0.97, anchor: .topTrailing).combined(with: .opacity)
+                    ))
             } else {
                 collapsedOrb
+                    .transition(.scale(scale: 0.82).combined(with: .opacity))
             }
         }
         .onChange(of: controller.focusNonce) { _, _ in
@@ -24,7 +29,8 @@ struct HudCardView: View {
                 }
             }
         }
-        .transaction { $0.animation = nil }
+        .animation(.spring(response: 0.38, dampingFraction: 0.86), value: controller.isExpanded)
+        .animation(.easeOut(duration: 0.2), value: client.assistantState)
     }
 
     private var collapsedOrb: some View {
@@ -39,13 +45,17 @@ struct HudCardView: View {
         .contentShape(Circle())
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { onOrbDrag($0.translation, false) }
+                .onChanged { _ in
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { onOrbDrag(false) }
+                }
                 .onEnded {
                     if hypot($0.translation.width, $0.translation.height) < 4 {
-                        onOrbDrag($0.translation, true)
+                        onOrbDrag(true)
                         onExpand()
                     } else {
-                        onOrbDrag($0.translation, true)
+                        onOrbDrag(true)
                     }
                 }
         )

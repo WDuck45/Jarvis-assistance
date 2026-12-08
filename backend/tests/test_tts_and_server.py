@@ -49,6 +49,14 @@ def test_speech_cleanup_removes_fillers_and_smooths_short_breaks() -> None:
     assert tail == ""
 
 
+def test_speech_cleanup_keeps_conversational_pacing() -> None:
+    cleaned = clean_text_for_speech("I've checked the update — it's ready... whenever you are.")
+    assert cleaned == "I've checked the update — it's ready ... whenever you are."
+    sentences, tail = split_complete_sentences("The update is ready. Because the checks all passed.")
+    assert sentences == ["The update is ready, Because the checks all passed."]
+    assert tail == ""
+
+
 def test_studio_polish_pcm_limits_and_shapes_signal() -> None:
     sr = 24000
     t = np.linspace(0, 0.25, int(sr * 0.25), endpoint=False, dtype=np.float32)

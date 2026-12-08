@@ -1,7 +1,7 @@
 """J.A.R.V.I.S. Neural British TTS with offline Kokoro 70/30 blend fallback & studio polish.
 
 Priority:
-1. edge-tts (`en-GB-RyanNeural`, pitch="-3Hz", rate="+4%") — free neural voice
+1. edge-tts (`en-GB-RyanNeural`, pitch="0Hz", rate="+1%") — free neural voice
 2. kokoro-onnx (70% `bm_george` + 30% `bm_lewis` blend, or `bm_george` solo) — 100% offline fallback
 3. piper-tts (`en_GB-alan-medium`) — offline fallback
 4. macOS `say -v Daniel` — zero-setup fallback
@@ -66,7 +66,7 @@ def clean_text_for_speech(text: str) -> str:
 def split_complete_sentences(buffer: str) -> tuple[list[str], str]:
     """Split buffer into complete speakable sentences and remaining tail."""
     smoothed = re.sub(
-        r"[.!?]+\s+(?=(?:And|But|So|Then|Also|Which|That)\b)",
+        r"[.!?]+\s+(?=(?:And|But|So|Then|Also|Because|While|When|If|Though|Although|Unless|Until|Since|Yet|Or|Nor|Which|That)\b)",
         r", ",
         buffer,
     )
@@ -342,7 +342,7 @@ class TTSEngine:
         samples, sample_rate = self._kokoro.create(
             text,
             voice=voice,
-            speed=1.02,
+            speed=0.98,
             lang="en-gb",
         )
         arr = np.asarray(samples, dtype=np.float32)

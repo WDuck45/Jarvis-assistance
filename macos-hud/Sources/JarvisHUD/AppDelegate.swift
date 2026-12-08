@@ -19,7 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var cancellables = Set<AnyCancellable>()
     private var keyMonitor: Any?
     private var outsideClickMonitor: Any?
-    private var orbDragStart: NSPoint?
+    private var orbDragPointerOffset: NSPoint?
+    private var originToRestoreAfterCollapse: NSPoint?
     private let panelAnchorRightKey = "jarvis.hud.panelAnchorRight"
     private let panelAnchorTopKey = "jarvis.hud.panelAnchorTop"
 
@@ -76,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             controller: controller,
             onDismiss: { [weak self] in self?.collapseHud() },
             onExpand: { [weak self] in self?.expandHud(focusInput: true) },
-            onOrbDrag: { [weak self] translation, ended in self?.moveOrb(by: translation, ended: ended) }
+            onOrbDrag: { [weak self] ended in self?.moveOrb(ended: ended) }
         )
         let hostingView = NSHostingView(rootView: rootView)
         panel.contentView = hostingView
@@ -194,6 +195,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func expandHud(focusInput: Bool) {
+        if !controller.isExpanded {
+            originToRestoreAfterCollapse = panel.frame.origin
+        }
         controller.isExpanded = true
         if focusInput {
             controller.focusNonce += 1
@@ -239,28 +243,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if anchorTopRight {
             frame.origin.x = screenFrame.maxX - targetSize.width - 18
             frame.origin.y = screenFrame.maxY - targetSize.height - 18
-        } else {
-            // Keep top-right edge stable when expanding/collapsing, clamped inside screen
-            let oldTop = frame.maxY
-            let oldRight = frame.maxX
-            frame.origin.x = oldRight - targetSize.width
-            frame.origin.y = oldTop - targetSize.height
+        } else if !controller.isExpanded, let restoreOrigin = originToRestoreAfterCollapse {
+            frame.origin = restoreOrigin
+            originToRestoreAfterCollapse = nil
         }
 
         frame.size = targetSize
-        if frame.minX < screenFrame.minX + 12 {
-            frame.origin.x = screenFrame.minX + 12
+        if frame.maxX > screenFrame.maxX {
+            frame.origin.x = screenFrame.maxX - frame.width
         }
-        if frame.maxX > screenFrame.maxX - 12 {
-            frame.origin.x = screenFrame.maxX - frame.width - 12
-        }
-        if frame.minY < screenFrame.minY + 12 {
-            frame.origin.y = screenFrame.minY + 12
-        }
-        if frame.maxY > screenFrame.maxY - 12 {
-            frame.origin.y = screenFrame.maxY - frame.height - 12
-        }
-
         panel.setFrame(frame, display: true, animate: false)
     }
 
@@ -274,23 +265,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
     }
 
-    private func moveOrb(by translation: CGSize, ended: Bool) {
-        if orbDragStart == nil { orbDragStart = panel.frame.origin }
-        guard let start = orbDragStart else { return }
-        var frame = panel.frame
-        frame.origin = NSPoint(x: start.x + translation.width, y: start.y - translation.height)
-        let visible = (panel.screen ?? NSScreen.main)?.visibleFrame ?? frame
-        frame.origin.x = min(max(frame.origin.x, visible.minX + 8), visible.maxX - frame.width - 8)
-        frame.origin.y = min(max(frame.origin.y, visible.minY + 8), visible.maxY - frame.height - 8)
-        panel.setFrameOrigin(frame.origin)
+    private func moveOrb(ended: Bool) {
+        let mouseLocation = NSEvent.mouseLocation
+        if orbDragPointerOffset == nil {
+            let origin = panel.frame.origin
+            orbDragPointerOffset = NSPoint(x: mouseLocation.x - origin.x, y: mouseLocation.y - origin.y)
+        }
+        if let pointerOffset = orbDragPointerOffset {
+            var origin = NSPoint(x: mouseLocation.x - pointerOffset.x, y: mouseLocation.y - pointerOffset.y)
+            let visible = (panel.screen ?? NSScreen.main)?.visibleFrame
+                ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+            origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - panel.frame.width - 8)
+            origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - panel.frame.height - 8)
+            panel.setFrameOrigin(origin)
+        }
         if ended {
-            orbDragStart = nil
+            orbDragPointerOffset = nil
             savePanelPosition()
         }
-    }
-
-    func windowDidMove(_ notification: Notification) {
-        savePanelPosition()
     }
 
     private func savePanelPosition() {
@@ -326,7 +318,7 @@ struct HudRootContainer: View {
     @ObservedObject var controller: HudRootController
     var onDismiss: () -> Void
     var onExpand: () -> Void
-    var onOrbDrag: (CGSize, Bool) -> Void
+    var onOrbDrag: (Bool) -> Void
 
     var body: some View {
         HudCardView(

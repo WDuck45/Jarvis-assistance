@@ -57,8 +57,8 @@ class Settings(BaseSettings):
 
     tts_engine: Literal["edge", "kokoro", "piper", "macos_say"] = Field(default="edge")
     tts_edge_voice: str = Field(default="en-GB-RyanNeural")
-    tts_edge_pitch: str = Field(default="-3Hz")
-    tts_edge_rate: str = Field(default="+4%")
+    tts_edge_pitch: str = Field(default="0Hz")
+    tts_edge_rate: str = Field(default="+1%")
     tts_kokoro_voice: str = Field(default="bm_george")
     tts_kokoro_secondary_voice: str = Field(default="bm_lewis")
     tts_kokoro_blend_ratio: float = Field(default=0.7)
